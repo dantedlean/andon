@@ -1581,7 +1581,7 @@ async function saveProg(celId) {
       await fetch(APONT_API + '/backend/v1/compass2/apontamento-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: S.date, configDia: cfg }),
+        body: JSON.stringify({ data: S.date, configDia: cfg, celulas: (D.celulas || []).map((c) => ({ id: c.id, nome: String(c.nome || c.id).trim(), operadores: Math.max(0, +c.operadores || 0), postos: Math.max(0, +c.postos || 0) })) }),
       });
     } catch (eCfg) { /* se falhar, o próximo lançamento leva junto */ }
     S.draftDirty = false; S.remoteChanged = false; S.draft = null;
