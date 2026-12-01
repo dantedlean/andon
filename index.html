@@ -592,6 +592,59 @@ async function buscaProgramacaoDia(dataIso, unidade) {
   return itens;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// BUSCAR ROTEIRO NA CÉLULA (pedido Dlean 01/12)
+// Traz do Compass o que esta célula precisa produzir no dia, calculado a partir
+// do roteiro do item programado na Montagem. Mesmo princípio do "Buscar
+// programação": NÃO aplica sozinho — o PCP vê e confirma.
+// O que vem do roteiro é marcado com origem='roteiro' e SOBREVIVE ao próximo
+// "Buscar programação" (ver buscarProgramacaoNaCelula).
+// ─────────────────────────────────────────────────────────────────────────────
+async function buscarRoteiroNaCelula(celId) {
+  if (!S.draft) return toast('Abra a programação do dia primeiro.');
+  const id = celId;
+  if (!id) return toast('Célula sem identificação.');
+  const dataIso = S.date;
+
+  let dados;
+  try {
+    const url = PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(dataIso) + '&celula=' + encodeURIComponent(id);
+    const r = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    dados = await r.json();
+  } catch (e) { return toast('Não foi possível buscar o roteiro: ' + (e.message || e)); }
+
+  const itens = (dados && Array.isArray(dados.itens)) ? dados.itens : [];
+  if (!itens.length) {
+    return toast('O roteiro não tem nada para esta célula em ' + dateLabel(dataIso) + '. Confira se o item programado na Montagem tem roteiro cadastrado no Compass.');
+  }
+
+  const cel = S.draft.cells[id] || (S.draft.cells[id] = { ativa: true, metas: [], produtos: [] });
+  if (!Array.isArray(cel.produtos)) cel.produtos = [];
+
+  // não sobrescreve o que veio da programação; substitui só o que é do roteiro
+  const semRoteiroAntigo = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
+  const novos = itens.map((x) => ({
+    nome: String(x.cod || '').trim() || String(x.desc || '').trim(),
+    destino: 'WARD', qtd: +x.qtd || 0, cx: 0, ini: '', fim: '',
+    cod: String(x.cod || '').trim(),
+    origem: 'roteiro',
+  }));
+  cel.produtos = semRoteiroAntigo.concat(novos);
+
+  // metas por faixa: proporcional à duração das faixas do dia (mesma função
+  // que o "Buscar programação" usa — não inventa régua nova)
+  const faixasDoDia = (S.draft.faixas && S.draft.faixas.length) ? S.draft.faixas : FAIXAS_PADRAO;
+  const totalDia = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
+  cel.metas = distribuiNasFaixas(totalDia, faixasDoDia);
+  while (cel.metas.length < faixasDoDia.length) cel.metas.push(0);
+
+  S.draftDirty = true;
+  render();
+  const mont = itens[0] && itens[0].origem_dia ? ' · montagem ' + dateLabel(itens[0].origem_dia) : '';
+  toast('Roteiro carregado: ' + novos.length + ' item(ns) · ' + (dados.total_un || totalDia) + ' pç nas faixas' + mont + '. Revise e clique em Salvar célula.');
+}
+
 async function buscarProgramacaoNaCelula(celId) {
   if (!S.draft) return toast('Abra a programação do dia primeiro.');
   const id = celId || achaCelulaMontagem();
@@ -1538,6 +1591,10 @@ function vProg() {
       '<div class="metas">' + metas + '</div><span class="lbl">Produtos · “Pç/caixa” ativa os botões de caixa no PC da célula</span><div class="scroll"><div class="stack" style="gap:8px">' + (prods || '<span class="muted">Nenhum produto</span>') + '</div></div>' +
       (S.canEdit ? '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;align-self:flex-start;margin-top:2px">' +
         (ehCelulaMontagem(c.nome) ? '<button class="btn" type="button" data-buscarprog="' + esc(c.id) + '" data-progunid="' + esc(unidadeDaCelulaNome(c.nome)) + '">↯ Buscar programação' + (unidadeDaCelulaNome(c.nome) === 'V' ? ' (Vinhedo)' : '') + '</button>' : '') +
+        // ROTEIRO (01/12): traz do Compass o que esta célula precisa produzir no
+        // dia, calculado a partir do roteiro do item programado na Montagem.
+        // Como a programação, ele NÃO aplica sozinho: mostra e o PCP confirma.
+        (ehCelulaMontagem(c.nome) ? '' : '<button class="btn" type="button" data-buscarrot="' + esc(c.id) + '">🧭 Buscar roteiro</button>') +
         '<button class="btn" type="button" data-ppadd="' + esc(c.id) + '">+ Produto</button>' +
         '<button class="btn pri" type="button" data-savecel="' + esc(c.id) + '">Salvar célula</button></div>' : '') + '</div>';
   }).join('');
@@ -2303,6 +2360,7 @@ document.addEventListener('click', async (ev) => {
   if (t.id === 'pg-addfx') { const last = D.faixas[D.faixas.length - 1]; const a = last ? toMin(last.fim) : 450; D.faixas.push({ ini: hhmm(a), fim: hhmm(a + 60) }); Object.values(D.cells).forEach((c) => c.metas.push(0)); dirty(); render(); return; }
   if (d.fxdel != null) { const i = +d.fxdel; D.faixas.splice(i, 1); Object.values(D.cells).forEach((c) => c.metas.splice(i, 1)); dirty(); render(); return; }
   if (t.dataset.buscarprog) { buscarProgramacaoNaCelula(t.dataset.buscarprog); return; }
+  if (t.dataset.buscarrot) { buscarRoteiroNaCelula(t.dataset.buscarrot); return; }
   if (d.ppadd) { D.cells[d.ppadd].produtos.push({ nome: '', destino: 'WARD', qtd: 0, cx: 0, ini: '', fim: '' }); dirty(); render(); return; }
   if (d.ppdel) { D.cells[d.ppdel].produtos.splice(+d.j, 1); dirty(); render(); return; }
   if (d.fillmh) {
