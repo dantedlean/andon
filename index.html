@@ -623,23 +623,35 @@ async function buscarProgramacaoNaCelula(celId) {
   const cel = S.draft.cells[id] || (S.draft.cells[id] = { ativa: true, metas: [], produtos: [] });
   if (!Array.isArray(cel.produtos)) cel.produtos = [];
 
-  // ZERA (decisão Dlean: célula sempre limpa, sem informação do dia anterior)
+  // ── PRESERVA O QUE VEIO DO ROTEIRO (decisão Dlean 01/12) ──────────────────
+  // Antes, esta função ZERAVA a célula ("célula sempre limpa"). Agora os itens
+  // marcados com origem 'roteiro' SOBREVIVEM à busca: sem isso, procurar a
+  // programação de um dia apagava a sugestão que o Compass calculou.
+  // O que é da programação continua sendo substituído a cada busca.
+  const doRoteiro = cel.produtos.filter((p) => p && p.origem === 'roteiro');
+  const doRoteiroCod = {};
+  doRoteiro.forEach((p) => { if (p.cod) doRoteiroCod[String(p.cod)] = true; });
+
   // 'cod' viaja junto: o apontamento identifica por NOME, e a ponte para o
   // painel precisa do código para casar com a carteira.
-  cel.produtos = prods.map((p) => ({ nome: p.nome, destino: 'WARD', qtd: p.qtd, cx: 0, ini: '', fim: '', cod: p.cod || '' }));
+  const daProg = prods
+    .filter((p) => !doRoteiroCod[p.cod])   // não duplica o que o roteiro já traz
+    .map((p) => ({ nome: p.nome, destino: 'WARD', qtd: p.qtd, cx: 0, ini: '', fim: '', cod: p.cod || '', origem: 'programacao' }));
+
+  cel.produtos = doRoteiro.concat(daProg);
 
   // Metas por faixa: proporcional à duração das faixas DESTE dia.
-  // O total das metas = soma das quantidades do dia (21 hoje).
+  // O total das metas = soma das quantidades do dia (roteiro + programação).
   const faixasDoDia = (S.draft.faixas && S.draft.faixas.length) ? S.draft.faixas : FAIXAS_PADRAO;
-  const totalDia = prods.reduce((a, p) => a + p.qtd, 0);
+  const totalDia = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
   cel.metas = distribuiNasFaixas(totalDia, faixasDoDia);
   while (cel.metas.length < faixasDoDia.length) cel.metas.push(0);
 
   S.draftDirty = true;
   render();
-  toast('Programação de Curitiba carregada: ' + prods.length + ' produto(s) · ' + totalDia + ' pç nas faixas. Revise e clique em Salvar célula.');
+  const msgRot = doRoteiro.length ? (' · ' + doRoteiro.length + ' do roteiro preservado(s)') : '';
+  toast('Programação de Curitiba carregada: ' + prods.length + ' produto(s) · ' + totalDia + ' pç nas faixas' + msgRot + '. Revise e clique em Salvar célula.');
 }
-
 const celName = (id) => (((S.cfg && S.cfg.celulas) || []).find((c) => c.id === id) || {}).nome || id;
 const celCfg = (id) => (((S.cfg && S.cfg.celulas) || []).find((c) => c.id === id)) || { id, nome: id, operadores: 0, postos: 0 };
 function cellsOf(ctx) {
