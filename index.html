@@ -1584,6 +1584,12 @@ async function saveProg(celId) {
         body: JSON.stringify({ data: S.date, configDia: cfg, celulas: (D.celulas || []).map((c) => ({ id: c.id, nome: String(c.nome || c.id).trim(), operadores: Math.max(0, +c.operadores || 0), postos: Math.max(0, +c.postos || 0) })) }),
       });
     } catch (eCfg) { /* se falhar, o próximo lançamento leva junto */ }
+    // ROTEIRO (pedido Dlean 01/12): recalcula a composição das células a partir
+    // do roteiro dos itens programados. É MODO SOMBRA — grava no Compass só para
+    // o PCP comparar; nada volta para o Andon. Falha aqui não afeta a produção.
+    try {
+      await fetch(APONT_API + '/backend/v1/compass2/roteiro-calcular', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    } catch (eRot) { /* a diária do Compass cobre */ }
     S.draftDirty = false; S.remoteChanged = false; S.draft = null;
     if (celId) {
       const cx = D.celulas.find((c) => c.id === celId) || {};
