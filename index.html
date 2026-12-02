@@ -1789,14 +1789,12 @@ async function saveProg(celId) {
   if (bad) return toast('Confira as faixas: cada uma precisa de início e fim, com o fim depois do início.');
   const order = D.faixas.map((f, i) => i).sort((a, b) => toMin(D.faixas[a].ini) - toMin(D.faixas[b].ini));
   const faixasOrd = order.map((i) => D.faixas[i]);
-  const cells = {};
-  D.celulas.forEach((c) => {
-    const cp = D.cells[c.id]; if (!cp) return;
-    // `nome` incluído (25/11): a config gravava só {ativa, metas, produtos} e o
-    // alerta caía no id da célula — o operador via "L1", "CTJPOP" em vez de
-    // "Corte haste", "Trilho". O nome agora viaja junto.
-    cells[c.id] = { nome: String(c.nome || c.id).trim(), ativa: cp.ativa !== false, metas: order.map((i) => Math.max(0, Math.round(+cp.metas[i] || 0))), produtos: cp.produtos.filter((p) => String(p.nome || '').trim()).map((p) => ({ nome: String(p.nome).trim(), destino: p.destino === 'PV' ? 'PV' : 'WARD', qtd: Math.max(0, Math.round(+p.qtd || 0)), cx: Math.max(0, Math.round(+p.cx || 0)), ini: p.ini || '', fim: p.fim || '' })) };
-  });
+  // 01/12: uma única montagem do doc do dia (a mesma usada ao retirar roteiro).
+  // Antes esta função remontava o produto e DERRUBAVA `cod` e `origem` — o item
+  // salvo perdia a marca de que veio do roteiro, e aí não havia como retirá-lo
+  // depois quando a programação de origem fosse excluída. `nome` incluído em
+  // 25/11 continua (é o que o operador vê; sem ele o alerta citava "L1"/"CTJPOP").
+  const cells = _cellsParaGravar();
   try {
     await S.db.doc('config/celulas').set({ celulas: D.celulas.map((c) => ({ id: c.id, nome: String(c.nome || c.id).trim(), operadores: Math.max(0, +c.operadores || 0), postos: Math.max(0, +c.postos || 0) })) });
     await S.db.doc('dias/' + S.date).set({ data: S.date, faixas: faixasOrd, cells, atualizado: new Date().toISOString() });
