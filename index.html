@@ -2596,7 +2596,18 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.buscarprog) { buscarProgramacaoNaCelula(t.dataset.buscarprog); return; }
   if (t.dataset.buscarrot) { buscarRoteiroNaCelula(t.dataset.buscarrot); return; }
   if (d.ppadd) { D.cells[d.ppadd].produtos.push({ nome: '', destino: 'WARD', qtd: 0, cx: 0, ini: '', fim: '' }); dirty(); render(); return; }
-  if (d.ppdel) { D.cells[d.ppdel].produtos.splice(+d.j, 1); dirty(); render(); return; }
+  if (d.ppdel) {
+    // 02/12: ao remover o produto, a META do dia tem de voltar junto. Antes só o
+    // produto saía e as metas por faixa continuavam com o total antigo — o PCP
+    // removia o item do roteiro e o dia seguia pedindo 520 peças de nada.
+    // As metas passam a refletir a soma dos produtos que ficaram.
+    const _c = D.cells[d.ppdel];
+    _c.produtos.splice(+d.j, 1);
+    const _tot = _c.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
+    _c.metas = distribuiNasFaixas(_tot, D.faixas);
+    while (_c.metas.length < D.faixas.length) _c.metas.push(0);
+    dirty(); render(); return;
+  }
   if (d.fillmh) {
     const mh = +$('#mh-' + CSS.escape(d.fillmh)).value; if (!(mh > 0)) return toast('Informe a meta por hora.');
     D.cells[d.fillmh].metas = D.faixas.map((f) => Math.round(mh * (toMin(f.fim) - toMin(f.ini)) / 60)); dirty(); render(); return;
