@@ -1693,7 +1693,7 @@ function newDraft(src) {
   // o que o Compass calculou para as células. Só quando o usuário pode editar e só
   // se o dia ainda não foi salvo aqui — dia já salvo tem programação do PCP, e
   // reaplicar por cima mexeria no que ele confirmou.
-  if (S.canEdit) { if (!src) autoRoteiroDoDia(); else verificarRoteiroRemovido(); }
+  if (S.canEdit) autoRoteiroDoDia();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1799,28 +1799,35 @@ async function autoRoteiroDoDia() {
     _rotoAuto.dia = S.date;
     if (!S.draft) return; // a tela mudou enquanto a busca rodava
 
-    // ── ROTEIRO RETIRADO (pedido Dlean 01/12) ────────────────────────────────
-    // O dia já tinha roteiro salvo e o Compass agora devolve ZERO células: a
-    // programação de origem foi excluída. Antes o `if (!celulas.length) return`
-    // deixava o roteiro antigo no dia para sempre. Aqui as linhas de roteiro
-    // salvas são retiradas do dia — nada mais é tocado.
-    const _temRoteiroSalvo = (() => {
-      const cp = S.prog && S.prog.cells;
-      if (!cp) return false;
-      return Object.keys(cp).some((k) => Array.isArray(cp[k].produtos) && cp[k].produtos.some((p) => p && p.origem === 'roteiro'));
-    })();
-    if (!celulas.length) {
-      if (!_temRoteiroSalvo) return; // dia sem roteiro e sem nada salvo: nada a fazer
+    // o dia JÁ tem programação salva? então ele é do PCP: o automático nunca
+    // aplica por cima. Mas se a origem no Compass deixou de existir (exclusão),
+    // o roteiro que ficou aqui virou lixo e tem de sair.
+    const cp = (S.prog && S.prog.cells) || {};
+    const salvo = Object.keys(cp).length > 0;
+    const temRoteiroSalvo = Object.keys(cp).some(
+      (k) => Array.isArray(cp[k].produtos) && cp[k].produtos.some((p) => p && p.origem === 'roteiro')
+    );
+
+    // ── caso 1: dia salvo e a origem sumiu → retira o roteiro ──────────────
+    if (!celulas.length && salvo && temRoteiroSalvo) {
       const n = retirarRoteiroDoDia();
       if (!n) return;
       try {
         await S.db.doc('dias/' + S.date).set({ data: S.date, faixas: S.draft.faixas, cells: _cellsParaGravar(), atualizado: new Date().toISOString() });
-      } catch (e) { /* se não gravar, a tela continua mostrando o que foi salvo */ }
+      } catch (e) { /* se não gravar, a tela continua mostrando o salvo */ }
       S.draft = null; S.draftDirty = false;
+      _rotoVerif[S.date] = 1;
       render();
       toast('🧭 Roteiro retirado do dia: ' + n + ' célula(s). A programação de origem deixou de existir.');
       return;
     }
+
+    // ── caso 2: nada de roteiro no Compass → não mexe ─────────────────────
+    if (!celulas.length) return;
+
+    // ── caso 3: dia já salvo pelo PCP → não aplica por cima ───────────────
+    if (salvo && !temRoteiroSalvo) return;
+
     const aplicadas = aplicarRoteiroNasCelulas(celulas);
     if (!aplicadas) return;
     S.draftDirty = true;
@@ -1832,6 +1839,7 @@ async function autoRoteiroDoDia() {
     _rotoAuto.rodando = false;
   }
 }
+
 async function saveProg(celId) {
   const D = S.draft;
   const bad = D.faixas.find((f) => isNaN(toMin(f.ini)) || isNaN(toMin(f.fim)) || toMin(f.fim) <= toMin(f.ini));
