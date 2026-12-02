@@ -1628,6 +1628,8 @@ function vProg() {
   if (!S.db) return needData();
   if (!S.loaded.cfg || !S.loaded.prog) return '<div class="empty"><b>Carregando…</b></div>';
   if (!S.draft) newDraft();
+  // garante a verificação do roteiro também quando o rascunho já existia
+  if (S.canEdit && S.draft) setTimeout(() => { try { autoRoteiroDoDia(); } catch (e) {} }, 0);
   const D = S.draft, dis = S.canEdit ? '' : ' disabled';
   const F = D.faixas;
   const banner = (S.canEdit ? '' : '<div class="note">Somente quem pode editar este Andon altera a programação. Você está vendo em modo leitura.</div>') +
@@ -1804,9 +1806,12 @@ async function autoRoteiroDoDia() {
     // o roteiro que ficou aqui virou lixo e tem de sair.
     const cp = (S.prog && S.prog.cells) || {};
     const salvo = Object.keys(cp).length > 0;
-    const temRoteiroSalvo = Object.keys(cp).some(
-      (k) => Array.isArray(cp[k].produtos) && cp[k].produtos.some((p) => p && p.origem === 'roteiro')
-    );
+    // olha o SALVO e também o RASCUNHO: dia antigo pode ter sido gravado antes de
+    // o item carregar a marca `origem`, e aí só o draft revela que veio do roteiro.
+    const _temRot = (obj) => obj && Array.isArray(obj.produtos) && obj.produtos.some((p) => p && p.origem === 'roteiro');
+    const temRoteiroSalvo =
+      Object.keys(cp).some((k) => _temRot(cp[k])) ||
+      Object.keys(S.draft.cells || {}).some((k) => _temRot(S.draft.cells[k]));
 
     // ── caso 1: dia salvo e a origem sumiu → retira o roteiro ──────────────
     if (!celulas.length && salvo && temRoteiroSalvo) {
