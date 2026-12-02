@@ -1693,7 +1693,7 @@ function newDraft(src) {
   // o que o Compass calculou para as células. Só quando o usuário pode editar e só
   // se o dia ainda não foi salvo aqui — dia já salvo tem programação do PCP, e
   // reaplicar por cima mexeria no que ele confirmou.
-  if (S.canEdit && !src) autoRoteiroDoDia();
+  if (S.canEdit) { if (!src) autoRoteiroDoDia(); else verificarRoteiroRemovido(); }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1707,6 +1707,55 @@ function newDraft(src) {
 // "Salvar programação do dia", como já era.
 // ─────────────────────────────────────────────────────────────────────────────
 const _rotoAuto = { dia: null, rodando: false };
+// ─────────────────────────────────────────────────────────────────────────────
+// ROTEIRO RETIRADO DE UM DIA JÁ SALVO (pedido Dlean 01/12)
+//
+// Dia já salvo não recebe roteiro automático — o PCP confirmou aquilo e o
+// automático não pode mexer. Mas se a programação de ORIGEM for excluída no
+// Compass, o roteiro daquele dia virou lixo e tem de sair.
+// Então, em dia salvo, o Andon só faz uma coisa: verifica se o Compass ainda
+// tem roteiro para o dia. Se tiver, não toca em nada. Se não tiver e o dia
+// tiver linhas de roteiro salvas, retira essas linhas e salva.
+// ─────────────────────────────────────────────────────────────────────────────
+const _rotoVerif = {};
+async function verificarRoteiroRemovido() {
+  if (!S.canEdit || !S.prog || !S.date) return;
+  if (_rotoVerif[S.date]) return;
+  const cp = S.prog.cells || {};
+  const temRoteiroSalvo = Object.keys(cp).some((k) => Array.isArray(cp[k].produtos) && cp[k].produtos.some((p) => p && p.origem === 'roteiro'));
+  if (!temRoteiroSalvo) return; // nada a retirar
+  _rotoVerif[S.date] = 1;
+  try {
+    const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(S.date), { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const dados = await r.json();
+    const celulas = (dados && Array.isArray(dados.celulas)) ? dados.celulas : [];
+    if (celulas.length) return; // ainda existe roteiro: não mexe
+    // o dia está aberto com rascunho? então aplica no rascunho em vez de gravar
+    if (S.draft) {
+      const n = retirarRoteiroDoDia();
+      if (!n) return;
+      S.draftDirty = true;
+      render();
+      toast('🧭 Roteiro retirado do dia: ' + n + ' célula(s). A programação de origem deixou de existir.');
+      return;
+    }
+    // fora da tela de programação: grava direto no dia
+    const cells = {};
+    Object.keys(cp).forEach((k) => {
+      const v = cp[k] || {};
+      cells[k] = {
+        nome: v.nome || k,
+        ativa: v.ativa !== false,
+        metas: Array.isArray(v.metas) ? v.metas : [],
+        produtos: (v.produtos || []).filter((p) => !p || p.origem !== 'roteiro'),
+      };
+    });
+    await S.db.doc('dias/' + S.date).set({ data: S.date, faixas: (S.prog.faixas || FAIXAS_PADRAO), cells, atualizado: new Date().toISOString() });
+    toast('🧭 Roteiro retirado de ' + dateLabel(S.date) + ' (a programação de origem foi excluída).');
+  } catch (e) { /* silencioso: é manutenção, não pode atrapalhar */ }
+}
+
 // Retira do rascunho as linhas de roteiro e devolve quantas células mexeu.
 // Usado quando o Compass deixa de ter roteiro para o dia (programação excluída).
 function retirarRoteiroDoDia() {
