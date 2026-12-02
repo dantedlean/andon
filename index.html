@@ -1688,6 +1688,7 @@ function newDraft(src) {
     cells[c.id] = { ativa: cp ? cp.ativa !== false : !P, metas: F.map((_, i) => (cp && cp.metas ? +cp.metas[i] || 0 : 0)), produtos: cp && cp.produtos ? JSON.parse(JSON.stringify(cp.produtos)) : [] };
   });
   S.draft = { celulas, faixas: F, cells }; S.draftDirty = !!src; S.remoteChanged = false;
+  S.draftBase = JSON.stringify(S.prog || null);
   // ROTEIRO AUTOMÁTICO (pedido Dlean 01/12): ao abrir o dia, o Andon puxa sozinho
   // o que o Compass calculou para as células. Só quando o usuário pode editar e só
   // se o dia ainda não foi salvo aqui — dia já salvo tem programação do PCP, e
@@ -2338,7 +2339,15 @@ function refresh(fromTick) {
     if (fromTick && cur !== S.pc.lastCur && !typing() && !S.pc.qtd) { S.pc.faixa = null; render(); } else pcSide();
     return;
   }
-  if (S.view === 'programacao') { if (!S.draft || !S.draftDirty) { S.draft = null; render(); } else { S.remoteChanged = true; if (!$('#pg-reload')) render(); } return; }
+  if (S.view === 'programacao') { if (!S.draft || !S.draftDirty) { S.draft = null; render(); } else {
+    // 01/12: só é "outra pessoa salvou" se o que veio do servidor MUDOU em relação
+    // ao que montou o rascunho. Antes, QUALQUER evento de snapshot marcava a tela;
+    // com o roteiro automático (que deixa o rascunho sujo ao abrir o dia), o PCP
+    // via "outra pessoa salvou" sem ninguém ter salvado nada.
+    const _agora = JSON.stringify(S.prog || null);
+    if (_agora !== (S.draftBase || '')) S.remoteChanged = true;
+    if (!$('#pg-reload')) render();
+  } return; }
   if (S.view === 'gestao' && typing()) return;
   render();
 }
