@@ -1790,8 +1790,11 @@ function _cellsParaGravar() {
     // lista mas as metas por faixa ficavam. Aqui a regra é aplicada no momento
     // de gravar, então nenhum caminho da tela consegue salvar meta sem produto.
     const temQtd = prods.some((p) => (+p.qtd || 0) > 0);
-    const metas = temQtd ? order.map((i) => Math.max(0, Math.round(+cp.metas[i] || 0))) : order.map(() => 0);
-    cells[c.id] = { nome: String(c.nome || c.id).trim(), ativa: cp.ativa !== false, metas: metas, produtos: prods };
+    // Célula INATIVA no dia não carrega meta: sem isso ela seria salva com as
+    // metas antigas (o caso do "520 de nada" no dia 18/12, numa célula fora do dia).
+    const ativaDia = cp.ativa !== false;
+    const metas = (temQtd && ativaDia) ? order.map((i) => Math.max(0, Math.round(+cp.metas[i] || 0))) : order.map(() => 0);
+    cells[c.id] = { nome: String(c.nome || c.id).trim(), ativa: ativaDia, metas: metas, produtos: prods };
   });
   return cells;
 }
