@@ -1707,6 +1707,37 @@ function newDraft(src) {
 // "Salvar programação do dia", como já era.
 // ─────────────────────────────────────────────────────────────────────────────
 const _rotoAuto = { dia: null, rodando: false };
+// Retira do rascunho as linhas de roteiro e devolve quantas células mexeu.
+// Usado quando o Compass deixa de ter roteiro para o dia (programação excluída).
+function retirarRoteiroDoDia() {
+  if (!S.draft) return 0;
+  let n = 0;
+  Object.keys(S.draft.cells || {}).forEach((id) => {
+    const cel = S.draft.cells[id];
+    if (!cel || !Array.isArray(cel.produtos)) return;
+    const antes = cel.produtos.length;
+    cel.produtos = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
+    if (cel.produtos.length !== antes) {
+      const total = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
+      cel.metas = distribuiNasFaixas(total, S.draft.faixas || FAIXAS_PADRAO);
+      while (cel.metas.length < (S.draft.faixas || FAIXAS_PADRAO).length) cel.metas.push(0);
+      n++;
+    }
+  });
+  return n;
+}
+// Mesma montagem do saveProg — o doc do dia tem de sair no formato salvo.
+function _cellsParaGravar() {
+  const D = S.draft;
+  const order = D.faixas.map((f, i) => i).sort((a, b) => toMin(D.faixas[a].ini) - toMin(D.faixas[b].ini));
+  const cells = {};
+  D.celulas.forEach((c) => {
+    const cp = D.cells[c.id]; if (!cp) return;
+    cells[c.id] = { nome: String(c.nome || c.id).trim(), ativa: cp.ativa !== false, metas: order.map((i) => Math.max(0, Math.round(+cp.metas[i] || 0))), produtos: (cp.produtos || []).filter((p) => String(p.nome || '').trim()).map((p) => ({ nome: String(p.nome).trim(), destino: p.destino === 'PV' ? 'PV' : 'WARD', qtd: Math.max(0, Math.round(+p.qtd || 0)), cx: Math.max(0, Math.round(+p.cx || 0)), ini: p.ini || '', fim: p.fim || '', cod: p.cod || '', origem: p.origem || '' })) };
+  });
+  return cells;
+}
+
 async function autoRoteiroDoDia() {
   if (!S.canEdit || !S.draft) return;
   if (_rotoAuto.dia === S.date || _rotoAuto.rodando) return;
@@ -1717,8 +1748,30 @@ async function autoRoteiroDoDia() {
     const dados = await r.json();
     const celulas = (dados && Array.isArray(dados.celulas)) ? dados.celulas : [];
     _rotoAuto.dia = S.date;
-    if (!celulas.length) return; // dia sem roteiro: não avisa nada, é o normal hoje
-    if (!S.draft) return;        // a tela mudou enquanto a busca rodava
+    if (!S.draft) return; // a tela mudou enquanto a busca rodava
+
+    // ── ROTEIRO RETIRADO (pedido Dlean 01/12) ────────────────────────────────
+    // O dia já tinha roteiro salvo e o Compass agora devolve ZERO células: a
+    // programação de origem foi excluída. Antes o `if (!celulas.length) return`
+    // deixava o roteiro antigo no dia para sempre. Aqui as linhas de roteiro
+    // salvas são retiradas do dia — nada mais é tocado.
+    const _temRoteiroSalvo = (() => {
+      const cp = S.prog && S.prog.cells;
+      if (!cp) return false;
+      return Object.keys(cp).some((k) => Array.isArray(cp[k].produtos) && cp[k].produtos.some((p) => p && p.origem === 'roteiro'));
+    })();
+    if (!celulas.length) {
+      if (!_temRoteiroSalvo) return; // dia sem roteiro e sem nada salvo: nada a fazer
+      const n = retirarRoteiroDoDia();
+      if (!n) return;
+      try {
+        await S.db.doc('dias/' + S.date).set({ data: S.date, faixas: S.draft.faixas, cells: _cellsParaGravar(), atualizado: new Date().toISOString() });
+      } catch (e) { /* se não gravar, a tela continua mostrando o que foi salvo */ }
+      S.draft = null; S.draftDirty = false;
+      render();
+      toast('🧭 Roteiro retirado do dia: ' + n + ' célula(s). A programação de origem deixou de existir.');
+      return;
+    }
     const aplicadas = aplicarRoteiroNasCelulas(celulas);
     if (!aplicadas) return;
     S.draftDirty = true;
