@@ -600,6 +600,66 @@ async function buscaProgramacaoDia(dataIso, unidade) {
 // O que vem do roteiro é marcado com origem='roteiro' e SOBREVIVE ao próximo
 // "Buscar programação" (ver buscarProgramacaoNaCelula).
 // ─────────────────────────────────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// BUSCAR ROTEIRO DO DIA — todas as células de uma vez (pedido Dlean 01/12)
+// Evita abrir célula por célula. Traz do Compass o que CADA célula precisa
+// produzir neste dia e distribui nas faixas horárias. Como o botão por célula,
+// NÃO salva: o PCP revisa e clica em "Salvar programação do dia".
+// O que é do roteiro vai marcado com origem='roteiro' (sobrevive ao próximo
+// "Buscar programação").
+// ─────────────────────────────────────────────────────────────────────────────
+async function buscarRoteiroDoDia() {
+  if (!S.draft) return toast('Abra a programação do dia primeiro.');
+  const dataIso = S.date;
+
+  let dados;
+  try {
+    const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(dataIso), { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    dados = await r.json();
+  } catch (e) { return toast('Não foi possível buscar o roteiro: ' + (e.message || e)); }
+
+  const celulas = (dados && Array.isArray(dados.celulas)) ? dados.celulas : [];
+  if (!celulas.length) {
+    return toast('O roteiro não tem nada para ' + dateLabel(dataIso) + '. Confira se os itens programados na Montagem têm roteiro cadastrado no Compass.');
+  }
+
+  const faixasDoDia = (S.draft.faixas && S.draft.faixas.length) ? S.draft.faixas : FAIXAS_PADRAO;
+  let aplicadas = 0, ignoradas = 0;
+
+  celulas.forEach((c) => {
+    const id = String(c.celula || '').trim();
+    if (!id) return;
+    // só células que existem no cadastro do Andon — não inventa célula
+    const existe = ((S.cfg && S.cfg.celulas) || []).some((x) => String(x.id) === id);
+    if (!existe) { ignoradas++; return; }
+
+    const cel = S.draft.cells[id] || (S.draft.cells[id] = { ativa: true, metas: [], produtos: [] });
+    if (!Array.isArray(cel.produtos)) cel.produtos = [];
+
+    // tira o que era do roteiro e recoloca atualizado; preserva o resto
+    const resto = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
+    const novos = (c.itens || []).map((x) => ({
+      // `nome` = DESCRIÇÃO (o operador vê o nome da peça); `cod` = código.
+      nome: String(x.desc || '').trim() || String(x.cod || '').trim(),
+      destino: 'WARD', qtd: +x.qtd || 0, cx: 0, ini: '', fim: '',
+      cod: String(x.cod || '').trim(),
+      desc: String(x.desc || '').trim(),
+      origem: 'roteiro',
+    }));
+    cel.produtos = resto.concat(novos);
+
+    const totalDia = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
+    cel.metas = distribuiNasFaixas(totalDia, faixasDoDia);
+    while (cel.metas.length < faixasDoDia.length) cel.metas.push(0);
+    aplicadas++;
+  });
+
+  S.draftDirty = true;
+  render();
+  toast('Roteiro aplicado em ' + aplicadas + ' célula(s) · ' + (dados.total_un || 0) + ' pç' + (ignoradas ? (' · ' + ignoradas + ' célula(s) do roteiro não existe(m) no Andon') : '') + '. Revise e clique em Salvar programação do dia.');
+}
+
 async function buscarRoteiroNaCelula(celId) {
   if (!S.draft) return toast('Abra a programação do dia primeiro.');
   const id = celId;
@@ -625,9 +685,12 @@ async function buscarRoteiroNaCelula(celId) {
   // não sobrescreve o que veio da programação; substitui só o que é do roteiro
   const semRoteiroAntigo = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
   const novos = itens.map((x) => ({
-    nome: String(x.cod || '').trim() || String(x.desc || '').trim(),
+    // `nome` = DESCRIÇÃO (é o que o operador vê e o apontamento identifica);
+    // `cod` = código do item (o que casa com a carteira).
+    nome: String(x.desc || '').trim() || String(x.cod || '').trim(),
     destino: 'WARD', qtd: +x.qtd || 0, cx: 0, ini: '', fim: '',
     cod: String(x.cod || '').trim(),
+    desc: String(x.desc || '').trim(),
     origem: 'roteiro',
   }));
   cel.produtos = semRoteiroAntigo.concat(novos);
@@ -1607,6 +1670,7 @@ function vProg() {
     : '';
   const tools = '<section class="panel"><div class="phead"><h2>2 · Programação de ' + esc(dateLabel(S.date)) + '</h2><span class="muted">copie um dia pronto, revise metas e produtos e salve</span></div><div style="display:flex;flex-wrap:wrap;gap:12px;align-items:end">' +
     copy + (S.canEdit ? '<button class="btn pri" type="button" id="pg-save">Salvar programação do dia</button>' : '') +
+    (S.canEdit ? '<button class="btn" type="button" id="pg-buscarrot-dia" title="Traz do Compass o que cada célula precisa produzir neste dia, calculado pelo roteiro dos itens programados na Montagem">🧭 Buscar roteiro do dia</button>' : '') +
     '<div class="field"><label for="pg-hora">Hora de teste (só neste aparelho)</label><input id="pg-hora" class="inp" type="time" value="' + esc(store.get('andon.horaTeste') || '') + '"></div><button class="btn sm" type="button" id="pg-hora-clear">Usar hora real</button>' +
     '</div><p class="muted" style="margin:10px 0 0;font-size:.9rem">A hora de teste simula outro horário nos monitores deste aparelho, útil para treinar a equipe fora do turno.</p></section>';
   return '<div class="stack">' + banner + cellsCfg + tools + '<section class="panel stack" style="gap:16px"><div class="phead" style="margin:0"><h2>3 · Metas e produtos por célula</h2><span class="muted">meta por faixa em peças · só aparecem as células ativas</span></div>' + (cellsP || '<span class="muted">Ative ao menos uma célula no card 1.</span>') + '</section>' + fx + '</div>';
@@ -2342,6 +2406,7 @@ document.addEventListener('click', async (ev) => {
   const D = S.draft;
   const dirty = () => { S.draftDirty = true; };
   if (t.id === 'pg-save') return saveProg();
+  if (t.id === 'pg-buscarrot-dia') { buscarRoteiroDoDia(); return; }
   if (d.savecel) {
     if (t.dataset.busy) return;
     t.dataset.busy = '1'; t.disabled = true; const lbl = t.textContent; t.textContent = 'Salvando…';
