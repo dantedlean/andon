@@ -1645,8 +1645,14 @@ function vProg() {
     '</div>' + (S.canEdit ? '<button class="btn" type="button" id="pg-addfx" style="margin-top:10px">+ Faixa</button>' : '') + '</section>';
   const cellsP = D.celulas.filter((c) => D.cells[c.id] && D.cells[c.id].ativa !== false).map((c) => {
     const cp = D.cells[c.id];
-    const metas = F.map((f, i) => '<div class="field"><label for="m-' + esc(c.id) + '-' + i + '">' + esc(short(f.ini)) + '–' + esc(short(f.fim)) + '</label><input id="m-' + esc(c.id) + '-' + i + '" class="inp" type="number" min="0" data-meta="' + esc(c.id) + '" data-i="' + i + '" value="' + esc(cp.metas[i] ?? 0) + '"' + dis + '></div>').join('');
-    const total = F.reduce((s, _, i) => s + (+cp.metas[i] || 0), 0);
+    // 02/12: meta sem produto é resquício — não se mostra. Foi o que o PCP viu:
+    // removeu o item do roteiro e o dia continuou pedindo 520 peças de nada.
+    // A regra vale na TELA e na GRAVAÇÃO (_cellsParaGravar), para nenhum caminho
+    // conseguir exibir nem salvar meta de uma célula sem produto.
+    const _temProd = (cp.produtos || []).some((p) => String(p.nome || '').trim() && (+p.qtd || 0) > 0);
+    const _metaVal = (i) => (_temProd ? (cp.metas[i] ?? 0) : 0);
+    const metas = F.map((f, i) => '<div class="field"><label for="m-' + esc(c.id) + '-' + i + '">' + esc(short(f.ini)) + '–' + esc(short(f.fim)) + '</label><input id="m-' + esc(c.id) + '-' + i + '" class="inp" type="number" min="0" data-meta="' + esc(c.id) + '" data-i="' + i + '" value="' + esc(_metaVal(i)) + '"' + dis + '></div>').join('');
+    const total = _temProd ? F.reduce((s, _, i) => s + (+cp.metas[i] || 0), 0) : 0;
     const prods = cp.produtos.map((p, j) => '<div class="prodrow"><div class="field"><label>Produto</label><input class="inp" data-pp="' + esc(c.id) + '" data-j="' + j + '" data-k="nome" value="' + esc(p.nome) + '"' + dis + '></div>' +
       '<div class="field"><label>Destino</label><select class="inp" data-pp="' + esc(c.id) + '" data-j="' + j + '" data-k="destino"' + dis + '><option' + (p.destino !== 'PV' ? ' selected' : '') + '>WARD</option><option' + (p.destino === 'PV' ? ' selected' : '') + '>PV</option></select></div>' +
       '<div class="field"><label>Qtd dia</label><input class="inp" type="number" min="0" data-pp="' + esc(c.id) + '" data-j="' + j + '" data-k="qtd" value="' + esc(p.qtd) + '"' + dis + '></div>' +
