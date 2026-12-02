@@ -1792,13 +1792,17 @@ function _cellsParaGravar() {
 async function autoRoteiroDoDia() {
   if (!S.canEdit || !S.draft) return;
   if (_rotoAuto.dia === S.date || _rotoAuto.rodando) return;
+  // ESPERA a programação do dia carregar. Sem isso a 1ª chamada acontecia com
+  // S.prog ainda nulo, concluía "dia não salvo" e marcava o dia como visitado —
+  // e a verificação nunca mais rodava, deixando o roteiro órfão na tela.
+  if (!S.loaded || !S.loaded.prog) return;
   _rotoAuto.rodando = true;
   try {
     const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(S.date), { headers: { Accept: 'application/json' } });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const dados = await r.json();
     const celulas = (dados && Array.isArray(dados.celulas)) ? dados.celulas : [];
-    _rotoAuto.dia = S.date;
+    _rotoAuto.dia = S.date; // só depois de carregado: o dia foi de fato verificado
     if (!S.draft) return; // a tela mudou enquanto a busca rodava
 
     // o dia JÁ tem programação salva? então ele é do PCP: o automático nunca
