@@ -608,10 +608,43 @@ async function buscaProgramacaoDia(dataIso, unidade) {
 // O que é do roteiro vai marcado com origem='roteiro' (sobrevive ao próximo
 // "Buscar programação").
 // ─────────────────────────────────────────────────────────────────────────────
+// Aplica as linhas que vieram do Compass no rascunho do dia. Serve aos DOIS
+// caminhos: o botão "Buscar roteiro do dia" e a busca automática ao abrir o dia.
+// Devolve quantas células receberam item. NÃO salva — só mexe no rascunho.
+function aplicarRoteiroNasCelulas(celulas) {
+  if (!S.draft) return 0;
+  const faixasDoDia = (S.draft.faixas && S.draft.faixas.length) ? S.draft.faixas : FAIXAS_PADRAO;
+  let aplicadas = 0;
+  (celulas || []).forEach((c) => {
+    const id = String(c.celula || '').trim();
+    if (!id) return;
+    // só célula que existe no cadastro do Andon — não inventa célula
+    const existe = ((S.cfg && S.cfg.celulas) || []).some((x) => String(x.id) === id);
+    if (!existe) return;
+    const cel = S.draft.cells[id] || (S.draft.cells[id] = { ativa: true, metas: [], produtos: [] });
+    if (!Array.isArray(cel.produtos)) cel.produtos = [];
+    // tira o que era do roteiro e recoloca atualizado; preserva o que o PCP digitou
+    const resto = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
+    const novos = (c.itens || []).map((x) => ({
+      // `nome` = DESCRIÇÃO (é o que o operador vê); `cod` = código do item.
+      nome: String(x.desc || '').trim() || String(x.cod || '').trim(),
+      destino: 'WARD', qtd: +x.qtd || 0, cx: 0, ini: '', fim: '',
+      cod: String(x.cod || '').trim(),
+      desc: String(x.desc || '').trim(),
+      origem: 'roteiro',
+    }));
+    cel.produtos = resto.concat(novos);
+    const totalDia = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
+    cel.metas = distribuiNasFaixas(totalDia, faixasDoDia);
+    while (cel.metas.length < faixasDoDia.length) cel.metas.push(0);
+    aplicadas++;
+  });
+  return aplicadas;
+}
+
 async function buscarRoteiroDoDia() {
   if (!S.draft) return toast('Abra a programação do dia primeiro.');
   const dataIso = S.date;
-
   let dados;
   try {
     const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(dataIso), { headers: { Accept: 'application/json' } });
@@ -623,41 +656,11 @@ async function buscarRoteiroDoDia() {
   if (!celulas.length) {
     return toast('O roteiro não tem nada para ' + dateLabel(dataIso) + '. Confira se os itens programados na Montagem têm roteiro cadastrado no Compass.');
   }
-
-  const faixasDoDia = (S.draft.faixas && S.draft.faixas.length) ? S.draft.faixas : FAIXAS_PADRAO;
-  let aplicadas = 0, ignoradas = 0;
-
-  celulas.forEach((c) => {
-    const id = String(c.celula || '').trim();
-    if (!id) return;
-    // só células que existem no cadastro do Andon — não inventa célula
-    const existe = ((S.cfg && S.cfg.celulas) || []).some((x) => String(x.id) === id);
-    if (!existe) { ignoradas++; return; }
-
-    const cel = S.draft.cells[id] || (S.draft.cells[id] = { ativa: true, metas: [], produtos: [] });
-    if (!Array.isArray(cel.produtos)) cel.produtos = [];
-
-    // tira o que era do roteiro e recoloca atualizado; preserva o resto
-    const resto = cel.produtos.filter((p) => !p || p.origem !== 'roteiro');
-    const novos = (c.itens || []).map((x) => ({
-      // `nome` = DESCRIÇÃO (o operador vê o nome da peça); `cod` = código.
-      nome: String(x.desc || '').trim() || String(x.cod || '').trim(),
-      destino: 'WARD', qtd: +x.qtd || 0, cx: 0, ini: '', fim: '',
-      cod: String(x.cod || '').trim(),
-      desc: String(x.desc || '').trim(),
-      origem: 'roteiro',
-    }));
-    cel.produtos = resto.concat(novos);
-
-    const totalDia = cel.produtos.reduce((a, p) => a + (+p.qtd || 0), 0);
-    cel.metas = distribuiNasFaixas(totalDia, faixasDoDia);
-    while (cel.metas.length < faixasDoDia.length) cel.metas.push(0);
-    aplicadas++;
-  });
-
+  const aplicadas = aplicarRoteiroNasCelulas(celulas);
+  if (!aplicadas) return toast('Nenhuma célula do roteiro existe no cadastro do Andon.');
   S.draftDirty = true;
   render();
-  toast('Roteiro aplicado em ' + aplicadas + ' célula(s) · ' + (dados.total_un || 0) + ' pç' + (ignoradas ? (' · ' + ignoradas + ' célula(s) do roteiro não existe(m) no Andon') : '') + '. Revise e clique em Salvar programação do dia.');
+  toast('Roteiro aplicado em ' + aplicadas + ' célula(s) · ' + (dados.total_un || 0) + ' pç. Revise e clique em Salvar programação do dia.');
 }
 
 async function buscarRoteiroNaCelula(celId) {
@@ -1685,6 +1688,46 @@ function newDraft(src) {
     cells[c.id] = { ativa: cp ? cp.ativa !== false : !P, metas: F.map((_, i) => (cp && cp.metas ? +cp.metas[i] || 0 : 0)), produtos: cp && cp.produtos ? JSON.parse(JSON.stringify(cp.produtos)) : [] };
   });
   S.draft = { celulas, faixas: F, cells }; S.draftDirty = !!src; S.remoteChanged = false;
+  // ROTEIRO AUTOMÁTICO (pedido Dlean 01/12): ao abrir o dia, o Andon puxa sozinho
+  // o que o Compass calculou para as células. Só quando o usuário pode editar e só
+  // se o dia ainda não foi salvo aqui — dia já salvo tem programação do PCP, e
+  // reaplicar por cima mexeria no que ele confirmou.
+  if (S.canEdit && !src) autoRoteiroDoDia();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ROTEIRO AUTOMÁTICO — o Andon puxa sozinho (decisão do dono, 01/12)
+//
+// O Compass calcula e grava `roteiro_programado`; o Andon lê pela rota pública
+// `compass2/roteiro-do-dia`. Até aqui isso só acontecia no clique do botão.
+// Agora acontece ao abrir o dia, uma vez por dia aberto, sem ninguém clicar.
+//
+// NÃO salva nada: preenche o rascunho. O PCP revisa e clica em
+// "Salvar programação do dia", como já era.
+// ─────────────────────────────────────────────────────────────────────────────
+const _rotoAuto = { dia: null, rodando: false };
+async function autoRoteiroDoDia() {
+  if (!S.canEdit || !S.draft) return;
+  if (_rotoAuto.dia === S.date || _rotoAuto.rodando) return;
+  _rotoAuto.rodando = true;
+  try {
+    const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-do-dia?dia=' + encodeURIComponent(S.date), { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const dados = await r.json();
+    const celulas = (dados && Array.isArray(dados.celulas)) ? dados.celulas : [];
+    _rotoAuto.dia = S.date;
+    if (!celulas.length) return; // dia sem roteiro: não avisa nada, é o normal hoje
+    if (!S.draft) return;        // a tela mudou enquanto a busca rodava
+    const aplicadas = aplicarRoteiroNasCelulas(celulas);
+    if (!aplicadas) return;
+    S.draftDirty = true;
+    render();
+    toast('🧭 Roteiro do dia aplicado em ' + aplicadas + ' célula(s) · ' + (dados.total_un || 0) + ' pç. Revise e salve.');
+  } catch (e) {
+    // silencioso: falha de rede não pode atrapalhar a programação do dia
+  } finally {
+    _rotoAuto.rodando = false;
+  }
 }
 async function saveProg(celId) {
   const D = S.draft;
