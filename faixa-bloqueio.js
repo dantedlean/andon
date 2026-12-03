@@ -123,39 +123,43 @@
   // Bloqueia da PRIMEIRA faixa pendente em diante — inclusive todas as
   // seguintes. É o comportamento pedido: "se a 07:30 ficou aberta e agora são
   // 11h, bloqueia tudo até resolver".
+  // ── BLOQUEIO POR CÉLULA (03/12, decisão Dlean) ────────────────────────────
+  // Antes: agrupava por UNIDADE (C / M / V) — todas as células de uma fábrica
+  // travavam juntas. Se o Corte laser atrasava, o Trilho ficava preso sem ter
+  // culpa.
+  // Agora: cada CÉLULA bloqueia só a si mesma. O Trilho atrasado não trava o
+  // Corte, e vice-versa.
+  // A PERMISSÃO continua por unidade (quem lança em Vinhedo x Curitiba) — são
+  // dois conceitos diferentes: ver `podeAgirNaUnidade`.
+  // A chave é o id da célula; cada valor descreve a MENOR faixa pendente dela.
   function calcularBloqueio(pendencias) {
     if (!pendencias || !pendencias.length) return null
-    var porUnidade = {}
+    var porCelula = {}
     for (var i = 0; i < pendencias.length; i++) {
       var p = pendencias[i]
-      var u = String(p.unidade || 'C')
-      if (!porUnidade[u]) porUnidade[u] = []
-      porUnidade[u].push(p)
+      var cel = String(p.celula || '')
+      if (!cel) continue
+      if (!porCelula[cel]) porCelula[cel] = []
+      porCelula[cel].push(p)
     }
-    // a MENOR faixa pendente de cada unidade define o bloqueio daquela unidade
+    // a MENOR faixa pendente de cada célula define o bloqueio daquela célula
     var res = {}
-    for (var un in porUnidade) {
-      if (!porUnidade.hasOwnProperty(un)) continue
-      var lista = porUnidade[un]
+    for (var c in porCelula) {
+      if (!porCelula.hasOwnProperty(c)) continue
+      var lista = porCelula[c]
       var menor = lista[0]
       for (var j = 1; j < lista.length; j++) {
         if (String(lista[j].faixa_ini) < String(menor.faixa_ini)) menor = lista[j]
       }
-      res[un] = {
-        unidade: un,
+      res[c] = {
+        celula: c,
+        // `unidade` mantido para os textos (permissão e nome do grupo)
+        unidade: String(menor.unidade || 'C'),
+        celula_nome: String(menor.celula_nome || c),
         faixa_ini: String(menor.faixa_ini),
         faixa_fim: String(menor.faixa_fim),
         pendencias: lista,
-        celulas: (function () {
-          var vistos = {}
-          var out = []
-          for (var k = 0; k < lista.length; k++) {
-            if (vistos[lista[k].celula]) continue
-            vistos[lista[k].celula] = true
-            out.push(lista[k])
-          }
-          return out
-        })(),
+        celulas: [menor],
       }
     }
     return res
@@ -306,7 +310,8 @@
 
   // A célula está bloqueada nesta faixa? (null = livre)
   function celulaBloqueada(cel, faixaIni) {
-    return faixaBloqueada(unidadeDaCelula(cel), faixaIni)
+    // a trava é da PRÓPRIA célula (não mais da unidade)
+    return faixaBloqueada(cel, faixaIni)
   }
 
   // A faixa 'ini' desta unidade está bloqueada?
@@ -322,9 +327,9 @@
   //   pendência na 07:30 → 07:30 LIVRE (resolver aqui)
   //                        09:00 BLOQUEADA, 10:00 BLOQUEADA, ...
   //   resolvida a 07:30  → 09:00 fica livre
-  function faixaBloqueada(unidade, faixaIni) {
+  function faixaBloqueada(celula, faixaIni) {
     if (!_bloqueio) return null
-    var b = _bloqueio[String(unidade || 'C')]
+    var b = _bloqueio[String(celula || '')]
     if (!b) return null
     // bloqueia apenas as faixas POSTERIORES à pendência
     if (String(faixaIni) > String(b.faixa_ini)) return b
@@ -332,9 +337,9 @@
   }
 
   // A faixa está pendente (é ela que precisa ser resolvida)?
-  function faixaPendente(unidade, faixaIni) {
+  function faixaPendente(celula, faixaIni) {
     if (!_bloqueio) return false
-    var b = _bloqueio[String(unidade || 'C')]
+    var b = _bloqueio[String(celula || '')]
     if (!b) return false
     return String(faixaIni) === String(b.faixa_ini)
   }
@@ -390,10 +395,13 @@
       return
     }
 
-    // ── BANNER SEGREGADO POR UNIDADE (25/11, pedido Dlean) ──────────────────
-    // Antes: "Curitiba: 10 · Vinhedo: 2" numa linha só — não dizia o que travava
-    // o quê. Agora cada unidade tem o seu bloco, com título, o que ela trava e
-    // o seu próprio botão. Quem não pode agir na unidade não recebe o botão.
+    // ── BANNER POR UNIDADE, DETALHE POR CÉLULA (03/12, decisão Dlean) ───────
+    // A trava agora é POR CÉLULA (ver calcularBloqueio). Se o banner listasse
+    // um bloco por célula, virariam até 9 blocos empilhados e empurrariam a
+    // tela toda. Então: um bloco por UNIDADE (como já era) e, dentro dele, a
+    // contagem POR CÉLULA — "Corte haste 3 · Trilho 2 · ...".
+    // Continua mostrando TODAS as pendências para todos; só quem pode agir na
+    // unidade recebe o botão.
     var porUn = {}
     for (var iu = 0; iu < lista.length; iu++) {
       var uu = String(lista[iu].unidade || 'C')
@@ -410,15 +418,16 @@
     var blocos = todasUn.map(function (u) {
       var itensU = porUn[u]
       var cor = CORES[u] || CORES.C
-      var cels = []
-      var vistos = {}
+      // contagem por CÉLULA dentro da unidade (ordem decrescente)
+      var porCel = {}
       for (var k2 = 0; k2 < itensU.length; k2++) {
         var nm = String(itensU[k2].celula_nome || itensU[k2].celula || '')
-        if (!nm || vistos[nm]) continue
-        vistos[nm] = true
-        cels.push(nm)
+        if (!nm) continue
+        porCel[nm] = (porCel[nm] || 0) + 1
       }
-      var listaCels = cels.slice(0, 3).join(', ') + (cels.length > 3 ? ' +' + (cels.length - 3) : '')
+      var cels = Object.keys(porCel).sort(function (a, b) { return porCel[b] - porCel[a] })
+      var detalhe = cels.slice(0, 3).map(function (n) { return n + ' ' + porCel[n] })
+        .join(' · ') + (cels.length > 3 ? ' · +' + (cels.length - 3) : '')
       var pode = podeAgirNaUnidade(u)
       var botao
       if (pode) {
@@ -435,21 +444,9 @@
         'padding:3px 9px;border-radius:5px">' + cor.nome + '</b>' +
         '<b style="font-size:13.5px">' + itensU.length +
         (itensU.length === 1 ? ' faixa a resolver' : ' faixas a resolver') + '</b>' +
-        '<span style="flex:1;min-width:130px;opacity:.92;font-size:12px">trava: ' +
-        esc(listaCels) + '</span>' + botao + '</div>'
+        '<span style="flex:1;min-width:130px;opacity:.92;font-size:12px">' +
+        esc(detalhe) + '</span>' + botao + '</div>'
     }).join('')
-
-    b.style.background = (CORES[todasUn[0]] || CORES.C).bg
-    b.innerHTML =
-      '<div style="display:flex;align-items:center;gap:10px;padding:8px 15px;' +
-      'background:#0f172a;color:#fff">' +
-      '<span style="font-size:15px">🔒</span>' +
-      '<b style="font-size:13px">Bloqueio por unidade</b>' +
-      '<span style="flex:1;font-size:11.5px;opacity:.8">lançar ou justificar na ordem das faixas' +
-      (adm ? ' · você é admin, libera as duas' : '') + '</span></div>' + blocos
-
-    b.style.display = 'block'
-    piscar(true)
 
     var botoes = b.querySelectorAll('[data-ver-un]')
     for (var ib = 0; ib < botoes.length; ib++) {
@@ -505,8 +502,8 @@
       // A PRIMEIRA faixa pendente de cada unidade é a que se resolve AGORA.
       // As seguintes só abrem depois — marcar isso evita a pessoa tentar
       // resolver tudo de uma vez e não entender por que o banner não some.
-      var limUn = (_bloqueio && _bloqueio[String(p.unidade || 'C')])
-        ? String(_bloqueio[String(p.unidade || 'C')].faixa_ini) : ''
+      var limUn = (_bloqueio && _bloqueio[String(p.celula || '')])
+        ? String(_bloqueio[String(p.celula || '')].faixa_ini) : ''
       var ehAtual = limUn && String(p.faixa_ini) === limUn
       var tagAgora = ehAtual
         ? '<span style="background:#059669;color:#fff;border-radius:5px;padding:2px 7px;' +
@@ -724,14 +721,13 @@
           }
         } catch (e2) {}
       }
-      var un = celAberta ? unidadeDaCelula(celAberta) : 'C'
-
       if (!iniFaixa) return // não conseguimos ler: não bloqueia
 
       // PERMISSÃO POR UNIDADE (25/11): quem não pode agir na unidade não lança
       var semPermissao = celAberta && !podeAgirNaCelula(celAberta)
 
-      var b = faixaBloqueada(un, iniFaixa)
+      // TRAVA DA PRÓPRIA CÉLULA (03/12): sem célula identificada não há trava
+      var b = celAberta ? faixaBloqueada(celAberta, iniFaixa) : null
       if (semPermissao) {
         if (btn) {
           btn.disabled = true
@@ -898,8 +894,6 @@
             // não bloqueia.
             if (!celAberta2) return
 
-            var un = unidadeDaCelula(celAberta2)
-
             // PERMISSÃO: a mesma célula resolvida acima.
             // Antes vinha só do endereço; em `#apontamento` ficava vazia e a
             // checagem de permissão nunca rodava no PC da célula.
@@ -914,7 +908,7 @@
               return
             }
 
-            var b = faixaBloqueada(un, ini)
+            var b = celLanc ? faixaBloqueada(celLanc, ini) : null
             if (!b) return
 
             ev.preventDefault()
