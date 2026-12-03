@@ -448,6 +448,21 @@
         esc(detalhe) + '</span>' + botao + '</div>'
     }).join('')
 
+    // ── MONTA O BANNER ──────────────────────────────────────────────────────
+    // (esta parte se perdeu na edição anterior: sem ela o banner nunca recebia
+    //  conteúdo e ficava display:none — o app parecia não ter pendência)
+    b.style.background = (CORES[todasUn[0]] || CORES.C).bg
+    b.innerHTML =
+      '<div style="display:flex;align-items:center;gap:10px;padding:8px 15px;' +
+      'background:#0f172a;color:#fff">' +
+      '<span style="font-size:15px">🔒</span>' +
+      '<b style="font-size:13px">Bloqueio por célula</b>' +
+      '<span style="flex:1;font-size:11.5px;opacity:.8">cada célula trava só a si mesma' +
+      (adm ? ' · você é admin, libera todas' : '') + '</span></div>' + blocos
+
+    b.style.display = 'block'
+    piscar(true)
+
     var botoes = b.querySelectorAll('[data-ver-un]')
     for (var ib = 0; ib < botoes.length; ib++) {
       botoes[ib].onclick = (function (btn) {
