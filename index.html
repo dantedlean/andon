@@ -792,6 +792,54 @@ function prodInFaixa(p, f) {
   if (isNaN(pi) || isNaN(pf)) return true;
   return pi < toMin(f.fim) && pf > toMin(f.ini);
 }
+// ─────────────────────────────────────────────────────────────────────────────
+// PENDÊNCIA DO ROTEIRO POR PRODUTO (pedido Dlean 07/12, liberado 10/12)
+//
+// O Compass calcula e grava; o Andon só LÊ (a chave pública não escreve). A
+// conta é: programado do produto − realizado do produto + o que veio de trás.
+// Só vale para as células de ROTEIRO (L1/L2/L3) e só a partir de 14/12.
+//
+// Nada muda na tela quando não há pendência: o bloco só aparece se > 0.
+// ─────────────────────────────────────────────────────────────────────────────
+const _pend = { dia: null, dados: null, buscando: false };
+async function carregaPendencia() {
+  if (!S.date || _pend.buscando) return;
+  if (_pend.dia === S.date) return;
+  _pend.buscando = true;
+  try {
+    const r = await fetch(PROG_API + '/backend/v1/compass2/roteiro-pendencia?dia=' + encodeURIComponent(S.date), { headers: { Accept: 'application/json' } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    _pend.dia = S.date;
+    _pend.dados = j && j.ok ? j : null;
+    refresh();
+  } catch (e) {
+    _pend.dia = S.date;
+    _pend.dados = null; // sem pendência: a tela segue exatamente como hoje
+  } finally {
+    _pend.buscando = false;
+  }
+}
+// devolve { pendente, programado, anterior, itens[] } da célula, ou null
+// linha de pendência na célula — só aparece quando existe dívida do roteiro
+function pendTxt(celId) {
+  const p = pendenciaDaCelula(celId);
+  if (!p) return '';
+  const total = (+p.pendente || 0) + (+p.programado || 0);
+  return '<div class="muted" style="font-size:.82rem;margin-top:2px;color:#b45309">' +
+    '🧭 pendência do roteiro: <b>' + fmt(+p.pendente || 0) + '</b>' +
+    ' · total a fazer <b>' + fmt(total) + '</b></div>';
+}
+function pendenciaDaCelula(celId) {
+  const d = _pend.dados;
+  if (!d || !Array.isArray(d.celulas)) return null;
+  const c = d.celulas.find((x) => String(x.celula) === String(celId));
+  if (!c) return null;
+  const pend = +c.pendente || 0;
+  if (!(pend > 0)) return null;
+  return c;
+}
+
 function calcCell(c, now, ctx) {
   ctx = ctx || live();
   const F = fxOf(ctx), n = F.length;
@@ -989,7 +1037,7 @@ function vGeral() {
       '<div class="band b-' + x.st + '"><span class="cn">' + esc(x.c.nome) + '</span><span class="sl">' + ICON[x.st] + LABEL[x.st] + '</span></div>' +
       '<div class="cb">' + calls + par +
         '<div class="trio">' +
-          '<div class="trio-c1"><div class="lbl">Realizado / meta do dia</div><div class="bignum num"><b>' + fmt(x.totProg) + '</b><span>/ ' + fmt(x.metaDia) + '</span></div>' + foraProgTxt(x, '.78rem') + '</div>' +
+          '<div class="trio-c1"><div class="lbl">Realizado / meta do dia</div><div class="bignum num"><b>' + fmt(x.totProg) + '</b><span>/ ' + fmt(x.metaDia) + '</span></div>' + pendTxt(x.c.id) + foraProgTxt(x, '.78rem') + '</div>' +
           '<div class="tile"><span class="lbl">Vs. esperado</span><span class="num c-' + x.st + '">' + sgn(x.dProg) + '</span></div>' +
           hora +
         '</div>' + progBar(x) +
@@ -1027,7 +1075,7 @@ function vCelula() {
   const alerts = x.calls.map((k) => '<div class="call">' + ICON.stop + ' Chamado aberto: ' + esc(k.area) + ' · desde ' + esc(k.hora || '') + '</div>').join('') +
     (x.st === 'stop' ? '<div class="call">Parada em andamento desde ' + esc(x.parAt.ini) + ' · ' + esc(x.parAt.motivo) + '</div>' : '');
   const kp = '<div class="kpi4">' +
-    '<div class="kp"><span class="lbl">Realizado / meta do dia</span><span class="num">' + fmt(x.totProg) + ' <small>/ ' + fmt(x.metaDia) + '</small></span>' + progBar(x) + '<span class="muted">' + pct(x.totProg, x.metaDia) + '% · esperado agora ' + fmt(x.esp) + '</span>' + foraProgTxt(x, '.8rem') + '</div>' +
+    '<div class="kp"><span class="lbl">Realizado / meta do dia</span><span class="num">' + fmt(x.totProg) + ' <small>/ ' + fmt(x.metaDia) + '</small></span>' + progBar(x) + '<span class="muted">' + pct(x.totProg, x.metaDia) + '% · esperado agora ' + fmt(x.esp) + '</span>' + pendTxt(x.c.id) + foraProgTxt(x, '.8rem') + '</div>' +
     '<div class="kp"><span class="lbl">Vs. esperado</span><span class="num c-' + x.st + '">' + sgn(x.dProg) + '</span><span class="muted">peças em relação ao previsto (só o programado)</span></div>' +
     (x.cur >= 0
       ? '<div class="kp"><span class="lbl">Hora atual · ' + esc(F[x.cur].ini) + '–' + esc(F[x.cur].fim) + '</span><span class="num"><span class="c-' + hst + '">' + fmt(curReal) + '</span> <small>/ ' + fmt(curMeta) + '</small></span><span class="muted">esperado até agora: ' + fmt(curEsp) + '</span></div>'
@@ -1696,6 +1744,8 @@ function newDraft(src) {
     cells[c.id] = { ativa: cp ? cp.ativa !== false : !P, metas: F.map((_, i) => (cp && cp.metas ? +cp.metas[i] || 0 : 0)), produtos: cp && cp.produtos ? JSON.parse(JSON.stringify(cp.produtos)) : [] };
   });
   S.draft = { celulas, faixas: F, cells }; S.draftDirty = !!src; S.remoteChanged = false;
+  // pendência do roteiro: busca uma vez por dia aberto (só aparece se > 0)
+  try { carregaPendencia(); } catch (e) {}
   S.draftBase = JSON.stringify(S.prog || null);
   // ROTEIRO AUTOMÁTICO (pedido Dlean 01/12): ao abrir o dia, o Andon puxa sozinho
   // o que o Compass calculou para as células. Só quando o usuário pode editar e só
