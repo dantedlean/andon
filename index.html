@@ -1686,9 +1686,7 @@ function vProg() {
   const cellsCfg = '<section class="panel"><div class="phead"><h2>1 · Células que vão rodar no dia</h2><span class="muted">marque as células ativas em ' + esc(dShort(S.date)) + ' · nome, operadores e postos valem para todos os dias</span></div><div class="scroll"><div class="grid-t" style="--mw:640px">' +
     '<div class="gr h" style="--cols:2fr 1fr 1fr 1fr auto"><span>NOME</span><span>OPERADORES</span><span>POSTOS</span><span>ATIVA NO DIA</span><span></span></div>' +
     D.celulas.map((c, i) => '<div class="gr" style="--cols:2fr 1fr 1fr 1fr auto"><input class="inp" aria-label="Nome da célula" data-cc="' + i + '" data-k="nome" value="' + esc(c.nome) + '"' + dis + '><input class="inp" type="number" min="0" aria-label="Operadores" data-cc="' + i + '" data-k="operadores" value="' + esc(c.operadores) + '"' + dis + '><input class="inp" type="number" min="0" aria-label="Postos" data-cc="' + i + '" data-k="postos" value="' + esc(c.postos) + '"' + dis + '>' +
-      '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-cativa="' + esc(c.id) + '"' + (D.cells[c.id] && D.cells[c.id].ativa !== false ? ' checked' : '') + dis + '> ativa</label>' +
-      '<span class="muted" style="font-size:.8rem">' + esc(c.id) + '</span>' +
-      (S.canEdit ? '<button class="btn sm danger" type="button" data-celdel="' + esc(c.id) + '" title="Excluir esta célula do cadastro">Excluir</button>' : '') + '</div>').join('') +
+      '<label style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" data-cativa="' + esc(c.id) + '"' + (D.cells[c.id] && D.cells[c.id].ativa !== false ? ' checked' : '') + dis + '> ativa</label><span class="muted" style="font-size:.8rem">' + esc(c.id) + '</span></div>').join('') +
     '</div></div>' + (S.canEdit ? '<button class="btn" type="button" id="pg-addcel" style="margin-top:10px">+ Nova célula</button>' : '') + '</section>';
   const fx = '<section class="panel"><div class="phead"><h2>4 · Faixas horárias do dia</h2><span class="muted">mesmas faixas para todas as células</span></div><div class="stack" style="gap:8px">' +
     F.map((f, i) => '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="muted" style="width:28px">' + (i + 1) + '</span><input class="inp" type="time" aria-label="Início da faixa" data-fx="' + i + '" data-k="ini" value="' + esc(f.ini) + '"' + dis + '><span>até</span><input class="inp" type="time" aria-label="Fim da faixa" data-fx="' + i + '" data-k="fim" value="' + esc(f.fim) + '"' + dis + '>' + (S.canEdit ? '<button class="btn sm danger" type="button" data-fxdel="' + i + '">Remover</button>' : '') + '</div>').join('') +
@@ -1836,112 +1834,6 @@ function retirarRoteiroDoDia() {
   return n;
 }
 // Mesma montagem do saveProg — o doc do dia tem de sair no formato salvo.
-// ─────────────────────────────────────────────────────────────────────────────
-// EXCLUIR CÉLULA DO CADASTRO (pedido Dlean 09/12)
-//
-// Por que existe: a tela tinha "+ Nova célula" e nenhum caminho de volta. A
-// CPKN54, criada como teste, ficou presa para sempre.
-//
-// Por que a proteção é no SERVIDOR: a tela não é confiável para decidir o que
-// é histórico. Antes de apagar, conferimos se a célula tem uso em qualquer dia:
-//   - apontamento de produção  → é histórico, não apaga
-//   - justificativa de faixa   → idem
-//   - meta > 0 em algum dia    → idem
-// Cadastro sem uso nenhum (só o registro vazio) pode sair.
-// ─────────────────────────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────────────────────
-// EXCLUIR CÉLULA DO CADASTRO (pedido Dlean 09/12)
-//
-// A FONTE DA VERDADE É ESTE APP, NÃO O COMPASS.
-// Descoberto na prática: a lista que o Compass tem em `andon_snapshots/celulas`
-// é uma CÓPIA enviada por este app (`config/celulas` → apontamento-sync). Apagar
-// lá não resolvia nada: na próxima gravação o app reenviava a lista inteira e a
-// célula voltava. Então a exclusão acontece aqui, no Supabase, e o Compass só
-// reflete o que receber.
-//
-// PROTEÇÃO (o que impede apagar histórico):
-//   - tem apontamento de produção  → não apaga
-//   - tem justificativa de faixa   → não apaga
-//   - tem meta > 0 em algum dia    → não apaga
-// Cadastro sem uso nenhum pode sair.
-// ─────────────────────────────────────────────────────────────────────────────
-async function excluirCelula(idCel, nome) {
-  if (!S.canEdit) return toast('Você não tem permissão para excluir células.');
-  if (!confirm('Excluir a célula "' + nome + '" (' + idCel + ')?\n\nEla sai do cadastro e dos dias em que está vazia. Só é possível se não tiver produção, meta ou justificativa em nenhum dia.')) return;
-  const btn = document.querySelector('[data-celdel="' + CSS.escape(idCel) + '"]');
-  if (btn) { btn.disabled = true; btn.textContent = 'Verificando…'; }
-  try {
-    // ── 1) produção? ───────────────────────────────────────────────────────
-    // Os apontamentos NÃO são tabela: ficam na subcoleção `dias/{dia}/apont`.
-    // (Tentar `from('apontamentos')` falha com "Could not find the table".)
-    // Então a checagem percorre os dias e olha dentro de cada um.
-    const { data: dias } = await S.sb.from('dias').select('id,cells');
-    let temProducao = 0;
-    let temJustificativa = 0;
-    for (const d of (dias || [])) {
-      const base = 'dias/' + d.id;
-      try {
-        const ap = await S.db.collection(base + '/apont').get();
-        const docs = (ap && ap.docs) ? ap.docs : (Array.isArray(ap) ? ap : []);
-        if (docs.some((x) => String(x.cel) === String(idCel) && x.status !== 'cancelado')) temProducao++;
-      } catch (eA) {}
-      try {
-        const jf = await S.db.collection(base + '/justificativas').get();
-        const jd = (jf && jf.docs) ? jf.docs : (Array.isArray(jf) ? jf : []);
-        if (jd.some((x) => String(x.cel) === String(idCel))) temJustificativa++;
-      } catch (eJ) {}
-    }
-    if (temProducao > 0) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-      return toast('Não pode excluir: a célula tem lançamentos de produção em ' + temProducao + ' dia(s).');
-    }
-    if (temJustificativa > 0) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-      return toast('Não pode excluir: a célula tem justificativas em ' + temJustificativa + ' dia(s).');
-    }
-    // ── 3) meta em algum dia? ─────────────────────────────────────────────
-    let diasComMeta = [];
-    (dias || []).forEach((d) => {
-      const c = d.cells && d.cells[idCel];
-      if (!c) return;
-      const soma = (c.metas || []).reduce((a, b) => a + (+b || 0), 0);
-      if (soma > 0) diasComMeta.push(d.id);
-    });
-    if (diasComMeta.length) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-      return toast('Não pode excluir: a célula tem meta em ' + diasComMeta.length + ' dia(s).');
-    }
-    // ── 4) pode sair: remove do cadastro e dos dias vazios ────────────────
-    if (btn) btn.textContent = 'Excluindo…';
-    const novaLista = ((S.cfg && S.cfg.celulas) || []).filter((c) => String(c.id) !== String(idCel));
-    await S.db.doc('config/celulas').set({ celulas: novaLista.map((c) => ({ id: c.id, nome: String(c.nome || c.id).trim(), operadores: Math.max(0, +c.operadores || 0), postos: Math.max(0, +c.postos || 0) })) });
-    let limpos = 0;
-    for (const d of (dias || [])) {
-      if (!d.cells || !d.cells[idCel]) continue;
-      const cells = Object.assign({}, d.cells);
-      delete cells[idCel];
-      try { await S.db.doc('dias/' + d.id).set({ cells }); } catch (eD) {}
-      limpos++;
-    }
-    // reflete na tela e no rascunho aberto
-    try {
-      if (S.cfg) S.cfg.celulas = novaLista;
-      if (S.draft) {
-        S.draft.celulas = (S.draft.celulas || []).filter((x) => String(x.id) !== String(idCel));
-        if (S.draft.cells) delete S.draft.cells[idCel];
-      }
-      S.prog = null;
-    } catch (e) {}
-    toast('Célula "' + nome + '" excluída' + (limpos ? ' · ' + limpos + ' dia(s) limpo(s)' : '') + '.');
-    try { await S.db.doc('dias/' + S.date).set({ data: S.date, faixas: S.draft.faixas, cells: _cellsParaGravar(), atualizado: new Date().toISOString() }); } catch (e2) {}
-    S.draft = null; S.draftDirty = false;
-    render();
-  } catch (e) {
-    if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-    toast('Falha ao excluir: ' + (e && e.message ? e.message : 'sem conexão'));
-  }
-}
-
 function _cellsParaGravar() {
   const D = S.draft;
   const order = D.faixas.map((f, i) => i).sort((a, b) => toMin(D.faixas[a].ini) - toMin(D.faixas[b].ini));
@@ -2771,20 +2663,6 @@ document.addEventListener('click', async (ev) => {
   if (t.dataset.buscarprog) { buscarProgramacaoNaCelula(t.dataset.buscarprog); return; }
   if (t.dataset.buscarrot) { buscarRoteiroNaCelula(t.dataset.buscarrot); return; }
   if (d.ppadd) { D.cells[d.ppadd].produtos.push({ nome: '', destino: 'WARD', qtd: 0, cx: 0, ini: '', fim: '' }); dirty(); render(); return; }
-  if (d.celdel) {
-    // ── EXCLUIR CÉLULA (pedido Dlean 09/12) ────────────────────────────────
-    // Antes só existia "+ Nova célula": uma célula criada por engano ficava para
-    // sempre. Aqui ela sai do DIA (rascunho) e do CADASTRO global.
-    //
-    // PROTEÇÃO: célula com apontamento, justificativa ou meta em qualquer dia
-    // não é excluída — é histórico. Só sai o cadastro sem uso. A checagem é
-    // feita no servidor antes (ver excluirCelula), não só na tela.
-    const idCel = d.celdel;
-    const cel = (S.draft && S.draft.celulas || []).find((x) => String(x.id) === String(idCel)) || { id: idCel };
-    const nome = cel.nome || idCel;
-    excluirCelula(idCel, nome);
-    return;
-  }
   if (d.ppdel) {
     // 02/12: ao remover o produto, a META do dia tem de voltar junto. Antes só o
     // produto saía e as metas por faixa continuavam com o total antigo — o PCP
