@@ -1872,22 +1872,34 @@ async function excluirCelula(idCel, nome) {
   if (btn) { btn.disabled = true; btn.textContent = 'Verificando…'; }
   try {
     // ── 1) produção? ───────────────────────────────────────────────────────
-    const { data: aps, error: e1 } = await S.sb.from('apontamentos').select('id').eq('celula', idCel).limit(1);
-    if (e1) throw e1;
-    if (aps && aps.length) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-      return toast('Não pode excluir: a célula tem lançamentos de produção.');
-    }
-    // ── 2) justificativas? ─────────────────────────────────────────────────
-    try {
-      const { data: justs } = await S.sb.from('justificativas').select('id').eq('celula', idCel).limit(1);
-      if (justs && justs.length) {
-        if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
-        return toast('Não pode excluir: a célula tem justificativas registradas.');
-      }
-    } catch (eJ) { /* tabela pode ter outro nome em versões antigas: segue */ }
-    // ── 3) meta em algum dia? ─────────────────────────────────────────────
+    // Os apontamentos NÃO são tabela: ficam na subcoleção `dias/{dia}/apont`.
+    // (Tentar `from('apontamentos')` falha com "Could not find the table".)
+    // Então a checagem percorre os dias e olha dentro de cada um.
     const { data: dias } = await S.sb.from('dias').select('id,cells');
+    let temProducao = 0;
+    let temJustificativa = 0;
+    for (const d of (dias || [])) {
+      const base = 'dias/' + d.id;
+      try {
+        const ap = await S.db.collection(base + '/apont').get();
+        const docs = (ap && ap.docs) ? ap.docs : (Array.isArray(ap) ? ap : []);
+        if (docs.some((x) => String(x.cel) === String(idCel) && x.status !== 'cancelado')) temProducao++;
+      } catch (eA) {}
+      try {
+        const jf = await S.db.collection(base + '/justificativas').get();
+        const jd = (jf && jf.docs) ? jf.docs : (Array.isArray(jf) ? jf : []);
+        if (jd.some((x) => String(x.cel) === String(idCel))) temJustificativa++;
+      } catch (eJ) {}
+    }
+    if (temProducao > 0) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
+      return toast('Não pode excluir: a célula tem lançamentos de produção em ' + temProducao + ' dia(s).');
+    }
+    if (temJustificativa > 0) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Excluir'; }
+      return toast('Não pode excluir: a célula tem justificativas em ' + temJustificativa + ' dia(s).');
+    }
+    // ── 3) meta em algum dia? ─────────────────────────────────────────────
     let diasComMeta = [];
     (dias || []).forEach((d) => {
       const c = d.cells && d.cells[idCel];
